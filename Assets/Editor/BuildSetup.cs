@@ -15,7 +15,7 @@ public static class BuildSetup
     const string GenDir = "Assets/Generated";
     const string ScenePath = GenDir + "/Khartoum_Prototype.unity";
     const string VersionFile = GenDir + "/version.txt";
-    const int SceneVersion = 2;
+    const int SceneVersion = 3;
     static string litShader = "Standard";
     static readonly Dictionary<string, Material> mats = new Dictionary<string, Material>();
 
@@ -234,15 +234,38 @@ public static class BuildSetup
             }
         }
 
-        // Auto rickshaw (yellow and black)
-        var rick = new GameObject("Rickshaw").transform;
-        rick.SetParent(world, false);
-        Prim(PrimitiveType.Cube, "Body", new Vector3(8, 1.1f, 22), new Vector3(1.6f, 1.4f, 2.8f), Mat("RickYellow", new Color(0.98f, 0.8f, 0.1f), 0.7f), rick);
-        Prim(PrimitiveType.Cube, "Roof", new Vector3(8, 2.05f, 22), new Vector3(1.7f, 0.12f, 2.9f), Mat("RickBlack", new Color(0.06f, 0.06f, 0.06f), 0.6f), rick, false);
-        foreach (var wp in new[] { new Vector3(8, 0.35f, 23.2f), new Vector3(7.2f, 0.35f, 20.9f), new Vector3(8.8f, 0.35f, 20.9f) })
+        // Auto rickshaws: real 3D model (AI-generated from a reference photo), with a cube fallback
+        var rickMesh = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Rickshaw/Rickshaw.obj");
+        var rickTex = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Models/Rickshaw/Rickshaw_Albedo.png");
+        var rickMat = Mat("Rickshaw", Color.white, 0.55f, 0.1f);
+        if (rickTex != null)
         {
-            var w = Prim(PrimitiveType.Cylinder, "Wheel", wp, new Vector3(0.7f, 0.12f, 0.7f), mats["RickBlack"], rick, false);
-            w.transform.rotation = Quaternion.Euler(0, 0, 90);
+            if (rickMat.HasProperty("_BaseMap")) rickMat.SetTexture("_BaseMap", rickTex);
+            rickMat.mainTexture = rickTex;
+        }
+        var rickSpots = new[] {
+            (new Vector3(8, 0f, 24), 15f), (new Vector3(-36, 0f, 28), -80f), (new Vector3(2.5f, 0.3f, 60), 180f),
+            (new Vector3(52, 0f, 18), 100f), (new Vector3(-70, 0f, -2), 30f), (new Vector3(30, 0f, -30), -20f) };
+        foreach (var (pos, yaw) in rickSpots)
+        {
+            if (rickMesh != null)
+            {
+                var r = (GameObject)PrefabUtility.InstantiatePrefab(rickMesh);
+                r.name = "Rickshaw";
+                r.transform.SetParent(world, false);
+                r.transform.localScale = Vector3.one * 2.6f;
+                r.transform.position = pos + Vector3.up * 0.93f;
+                r.transform.rotation = Quaternion.Euler(0, yaw, 0);
+                foreach (var mr in r.GetComponentsInChildren<MeshRenderer>()) mr.sharedMaterial = rickMat;
+                var box = r.AddComponent<BoxCollider>();
+                box.center = Vector3.zero;
+                box.size = new Vector3(0.58f, 0.71f, 1f);
+            }
+            else
+            {
+                var body = Prim(PrimitiveType.Cube, "RickshawFallback", pos + Vector3.up * 1.1f, new Vector3(1.6f, 1.4f, 2.8f), Mat("RickYellow", new Color(0.98f, 0.8f, 0.1f), 0.7f), world);
+                body.transform.rotation = Quaternion.Euler(0, yaw, 0);
+            }
         }
 
         // Felucca on the Nile
