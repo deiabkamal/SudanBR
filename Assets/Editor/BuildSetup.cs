@@ -7,13 +7,22 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
 // Builds the whole prototype from code, so no one has to open the Unity editor.
-// Unity Build Automation calls BuildSetup.PreExport before every build.
+// Runs automatically when the editor loads the project (no Pre-export setting needed).
+// BuildSetup.PreExport can still be set as a Pre-export method, it is safe to run twice.
+[InitializeOnLoad]
 public static class BuildSetup
 {
     const string GenDir = "Assets/Generated";
     const string ScenePath = GenDir + "/Khartoum_Prototype.unity";
     static string litShader = "Standard";
     static readonly Dictionary<string, Material> mats = new Dictionary<string, Material>();
+
+    static BuildSetup()
+    {
+        if (System.IO.File.Exists(ScenePath)) return;
+        try { PreExport(); }
+        catch (System.Exception e) { Debug.LogError("[SudanBR] Auto setup failed: " + e); }
+    }
 
     [MenuItem("SudanBR/Build Prototype Scene")]
     public static void PreExport()
