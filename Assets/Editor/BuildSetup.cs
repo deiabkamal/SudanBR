@@ -15,7 +15,7 @@ public static class BuildSetup
     const string GenDir = "Assets/Generated";
     const string ScenePath = GenDir + "/Khartoum_Prototype.unity";
     const string VersionFile = GenDir + "/version.txt";
-    const int SceneVersion = 3;
+    const int SceneVersion = 4;
     static string litShader = "Standard";
     static readonly Dictionary<string, Material> mats = new Dictionary<string, Material>();
 
@@ -72,8 +72,8 @@ public static class BuildSetup
         PlayerSettings.companyName = "Diab Games";
         PlayerSettings.productName = "SudanBR";
         PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.diabgames.sudanbr");
-        PlayerSettings.bundleVersion = "0.2.0";
-        PlayerSettings.Android.bundleVersionCode = 2;
+        PlayerSettings.bundleVersion = "0.3.0";
+        PlayerSettings.Android.bundleVersionCode = 3;
         PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
         PlayerSettings.colorSpace = ColorSpace.Linear;
         PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
@@ -260,6 +260,7 @@ public static class BuildSetup
                 var box = r.AddComponent<BoxCollider>();
                 box.center = Vector3.zero;
                 box.size = new Vector3(0.58f, 0.71f, 1f);
+                r.AddComponent<Vehicle>();
             }
             else
             {

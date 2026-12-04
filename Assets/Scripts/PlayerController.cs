@@ -26,6 +26,11 @@ public class PlayerController : MonoBehaviour
     Vector2 joyOrigin, lastLook;
     Vector2 moveInput;
 
+    Vehicle vehicle, nearVehicle;
+    Vehicle[] vehicles;
+    Transform camT;
+    Renderer[] myRenderers;
+
     Texture2D circleTex, whiteTex;
     GUIStyle label, big, button;
 
@@ -36,6 +41,9 @@ public class PlayerController : MonoBehaviour
         cam = cameraRig.GetComponentInChildren<Camera>();
         yaw = transform.eulerAngles.y;
         Application.targetFrameRate = 60;
+        camT = cam.transform;
+        vehicles = FindObjectsByType<Vehicle>(FindObjectsSortMode.None);
+        myRenderers = GetComponentsInChildren<Renderer>();
         circleTex = MakeCircle(128);
         whiteTex = Texture2D.whiteTexture;
     }
@@ -50,7 +58,17 @@ public class PlayerController : MonoBehaviour
         Vector3 fwd = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
         Vector3 right = Quaternion.Euler(0, yaw, 0) * Vector3.right;
 
-        if (!health.Dead)
+        if (vehicle != null)
+        {
+            if (health.Dead || over) ExitVehicle();
+            else
+            {
+                vehicle.Drive(moveInput, Time.deltaTime);
+                transform.position = vehicle.transform.position + Vector3.up * 0.2f;
+                yaw = Mathf.LerpAngle(yaw, vehicle.transform.eulerAngles.y + (vehicle.forwardSign < 0 ? 180f : 0f), 4f * Time.deltaTime);
+            }
+        }
+        else if (!health.Dead)
         {
             if (State == GameManager.State.Drop)
             {
@@ -73,6 +91,12 @@ public class PlayerController : MonoBehaviour
             transform.rotation = Quaternion.Euler(0, yaw, 0);
         }
 
+        nearVehicle = null;
+        if (vehicle == null && State == GameManager.State.Playing && !health.Dead)
+            foreach (var v in vehicles)
+                if (!v.occupied && (v.transform.position - transform.position).magnitude < 3.5f) { nearVehicle = v; break; }
+
+        camT.localPosition = Vector3.Lerp(camT.localPosition, vehicle != null ? new Vector3(0f, 1.2f, -7.5f) : new Vector3(0.7f, 0.35f, -4f), 5f * Time.deltaTime);
         cameraRig.position = transform.position + Vector3.up * 1.6f;
         cameraRig.rotation = Quaternion.Euler(pitch, yaw, 0);
         fireCooldown -= Time.deltaTime;
@@ -88,6 +112,7 @@ public class PlayerController : MonoBehaviour
                 Touch t = Input.GetTouch(i);
                 if (t.phase == TouchPhase.Began)
                 {
+                    if (InActionButton(t.position)) { OnAction(); continue; }
                     if (InFireButton(t.position)) { Fire(); continue; }
                     if (t.position.x < Screen.width * 0.4f && joyFinger < 0) { joyFinger = t.fingerId; joyOrigin = t.position; }
                     else if (lookFinger < 0) { lookFinger = t.fingerId; lastLook = t.position; }
@@ -116,7 +141,8 @@ public class PlayerController : MonoBehaviour
                 yaw += Input.GetAxis("Mouse X") * 3f;
                 pitch = Mathf.Clamp(pitch - Input.GetAxis("Mouse Y") * 3f, -30f, 70f);
             }
-            if (Input.GetMouseButtonDown(0)) Fire();
+            if (Input.GetKeyDown(KeyCode.F)) OnAction();
+            else if (Input.GetMouseButtonDown(0)) Fire();
         }
     }
 
@@ -125,8 +151,39 @@ public class PlayerController : MonoBehaviour
     float FireRadius => Screen.height * 0.11f;
     bool InFireButton(Vector2 p) => (p - FireCenter).magnitude < FireRadius;
 
+    void EnterVehicle(Vehicle v)
+    {
+        vehicle = v;
+        v.occupied = true;
+        cc.enabled = false;
+        foreach (var r in myRenderers) r.enabled = false;
+    }
+
+    void ExitVehicle()
+    {
+        if (vehicle == null) return;
+        Vector3 side = vehicle.transform.position + vehicle.transform.right * 2.2f;
+        vehicle.Stop();
+        vehicle.occupied = false;
+        vehicle = null;
+        transform.position = side + Vector3.up * 1.2f;
+        cc.enabled = true;
+        foreach (var r in myRenderers) r.enabled = true;
+    }
+
+    float ActionRadius => Screen.height * 0.08f;
+    Vector2 ActionCenter => new Vector2(Screen.width - Screen.height * 0.2f, Screen.height * 0.52f);
+    bool InActionButton(Vector2 p) => (vehicle != null || nearVehicle != null) && (p - ActionCenter).magnitude < ActionRadius;
+
+    void OnAction()
+    {
+        if (vehicle != null) ExitVehicle();
+        else if (nearVehicle != null) EnterVehicle(nearVehicle);
+    }
+
     void Fire()
     {
+        if (vehicle != null) return;
         if (State != GameManager.State.Playing || health.Dead || fireCooldown > 0f) return;
         if (ammo == 0)
         {
@@ -271,6 +328,17 @@ public class PlayerController : MonoBehaviour
         DrawCircle(jc, JoyRadius, new Color(1, 1, 1, 0.18f));
         Vector2 knob = joyFinger >= 0 ? jc + new Vector2(moveInput.x, -moveInput.y) * JoyRadius : jc;
         DrawCircle(knob, JoyRadius * 0.45f, new Color(1, 1, 1, 0.5f));
+
+        // Drive / exit button
+        if (vehicle != null || nearVehicle != null)
+        {
+            Vector2 ac = ScreenToGui(ActionCenter);
+            DrawCircle(ac, ActionRadius, new Color(1f, 0.82f, 0.2f, 0.45f));
+            GUI.color = Color.white;
+            GUI.Label(new Rect(ac.x - ActionRadius, ac.y - ActionRadius, ActionRadius * 2, ActionRadius * 2), vehicle != null ? "EXIT" : "DRIVE", label);
+        }
+        if (vehicle != null)
+            GUI.Label(new Rect(mid.x - s * 0.3f, s * 0.84f, s * 0.6f, s * 0.05f), Mathf.RoundToInt(Mathf.Abs(vehicle.Speed) * 3.6f) + " km/h", label);
 
         // Fire button
         Vector2 fc = ScreenToGui(FireCenter);
