@@ -1,34 +1,38 @@
 using UnityEngine;
 
-// Prototype 1: third-person movement, touch joystick, look-drag, fire button and a simple HUD.
+// Player: parachute drop, third-person movement, touch joystick, look-drag, fire, loot and the HUD.
 // Works with touch on Android and with WASD + mouse in the editor.
 [RequireComponent(typeof(CharacterController))]
+[RequireComponent(typeof(Health))]
 public class PlayerController : MonoBehaviour
 {
     public Transform cameraRig;
     public float moveSpeed = 4.5f;
+    public float dropSpeed = 9f;
+    public float fallSpeed = 7f;
     public float lookSpeed = 0.18f;
     public float gravity = -20f;
+    public float shotDamage = 22f;
 
     CharacterController cc;
+    Health health;
     Camera cam;
-    float yaw, pitch = 10f, vy;
-    int ammo = 30, reserve = 90;
-    float health = 0.82f;
-    int alive = 37;
-    float zoneRadius = 120f;
-    float fireCooldown;
+    float yaw, pitch = 35f, vy;
+    int ammo = 30, reserve = 30, kills;
+    float fireCooldown, muzzleTime = -10f, pickupTime = -10f;
+    string pickupText = "";
 
     int joyFinger = -1, lookFinger = -1;
-    Vector2 joyOrigin, joyPos, lastLook;
+    Vector2 joyOrigin, lastLook;
     Vector2 moveInput;
 
     Texture2D circleTex, whiteTex;
-    GUIStyle label;
+    GUIStyle label, big, button;
 
     void Start()
     {
         cc = GetComponent<CharacterController>();
+        health = GetComponent<Health>();
         cam = cameraRig.GetComponentInChildren<Camera>();
         yaw = transform.eulerAngles.y;
         Application.targetFrameRate = 60;
@@ -36,23 +40,42 @@ public class PlayerController : MonoBehaviour
         whiteTex = Texture2D.whiteTexture;
     }
 
+    GameManager.State State => GameManager.I != null ? GameManager.I.state : GameManager.State.Playing;
+
     void Update()
     {
-        ReadInput();
+        bool over = State == GameManager.State.Won || State == GameManager.State.Lost;
+        if (!over) ReadInput(); else moveInput = Vector2.zero;
 
         Vector3 fwd = Quaternion.Euler(0, yaw, 0) * Vector3.forward;
         Vector3 right = Quaternion.Euler(0, yaw, 0) * Vector3.right;
-        Vector3 move = (fwd * moveInput.y + right * moveInput.x) * moveSpeed;
-        vy = cc.isGrounded ? -1f : vy + gravity * Time.deltaTime;
-        move.y = vy;
-        cc.Move(move * Time.deltaTime);
-        transform.rotation = Quaternion.Euler(0, yaw, 0);
+
+        if (!health.Dead)
+        {
+            if (State == GameManager.State.Drop)
+            {
+                Vector3 move = (fwd * moveInput.y + right * moveInput.x) * dropSpeed;
+                move.y = -fallSpeed;
+                cc.Move(move * Time.deltaTime);
+                if (cc.isGrounded && GameManager.I != null)
+                {
+                    GameManager.I.state = GameManager.State.Playing;
+                    pitch = 10f;
+                }
+            }
+            else
+            {
+                Vector3 move = (fwd * moveInput.y + right * moveInput.x) * moveSpeed;
+                vy = cc.isGrounded ? -1f : vy + gravity * Time.deltaTime;
+                move.y = vy;
+                cc.Move(move * Time.deltaTime);
+            }
+            transform.rotation = Quaternion.Euler(0, yaw, 0);
+        }
 
         cameraRig.position = transform.position + Vector3.up * 1.6f;
         cameraRig.rotation = Quaternion.Euler(pitch, yaw, 0);
-
         fireCooldown -= Time.deltaTime;
-        zoneRadius = Mathf.Max(20f, zoneRadius - Time.deltaTime * 0.8f);
     }
 
     void ReadInput()
@@ -71,28 +94,27 @@ public class PlayerController : MonoBehaviour
                 }
                 if (t.fingerId == joyFinger)
                 {
-                    joyPos = t.position;
-                    Vector2 d = Vector2.ClampMagnitude(joyPos - joyOrigin, JoyRadius) / JoyRadius;
-                    moveInput = d;
-                    if (t.phase == TouchPhase.Ended || t.phase == TouchPhase.Canceled) joyFinger = -1;
+                    moveInput = Vector2.ClampMagnitude(t.position - joyOrigin, JoyRadius) / JoyRadius;
+                    if (t.phase == TouchPhase.Ended || t.phase == TouchPhase.Canceled) { joyFinger = -1; moveInput = Vector2.zero; }
                 }
                 else if (t.fingerId == lookFinger)
                 {
                     Vector2 delta = t.position - lastLook;
                     lastLook = t.position;
                     yaw += delta.x * lookSpeed;
-                    pitch = Mathf.Clamp(pitch - delta.y * lookSpeed, -30f, 60f);
+                    pitch = Mathf.Clamp(pitch - delta.y * lookSpeed, -30f, 70f);
                     if (t.phase == TouchPhase.Ended || t.phase == TouchPhase.Canceled) lookFinger = -1;
                 }
             }
         }
         else
         {
+            joyFinger = -1; lookFinger = -1;
             moveInput = new Vector2(Input.GetAxisRaw("Horizontal"), Input.GetAxisRaw("Vertical"));
             if (Input.GetMouseButton(1))
             {
                 yaw += Input.GetAxis("Mouse X") * 3f;
-                pitch = Mathf.Clamp(pitch - Input.GetAxis("Mouse Y") * 3f, -30f, 60f);
+                pitch = Mathf.Clamp(pitch - Input.GetAxis("Mouse Y") * 3f, -30f, 70f);
             }
             if (Input.GetMouseButtonDown(0)) Fire();
         }
@@ -105,23 +127,50 @@ public class PlayerController : MonoBehaviour
 
     void Fire()
     {
-        if (fireCooldown > 0f) return;
+        if (State != GameManager.State.Playing || health.Dead || fireCooldown > 0f) return;
         if (ammo == 0)
         {
+            if (reserve == 0) { ShowPickup("No ammo - find ammo boxes"); return; }
             int take = Mathf.Min(30, reserve);
             ammo = take; reserve -= take;
             fireCooldown = 1.2f;
+            ShowPickup("Reloading...");
             return;
         }
         ammo--;
         fireCooldown = 0.12f;
+        muzzleTime = Time.time;
         Ray r = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0));
-        if (Physics.Raycast(r, out RaycastHit hit, 200f))
+        r.origin += r.direction * 4.5f; // start past the player's own body
+        if (Physics.Raycast(r, out RaycastHit hit, 250f))
         {
-            var target = hit.collider.GetComponent<Target>();
-            if (target != null && target.Hit()) alive = Mathf.Max(1, alive - 1);
+            var h = hit.collider.GetComponentInParent<Health>();
+            if (h != null && h != health && !h.Dead)
+            {
+                h.Damage(shotDamage);
+                if (h.Dead) kills++;
+            }
         }
     }
+
+    public bool Pickup(Loot loot)
+    {
+        if (health.Dead) return false;
+        switch (loot.kind)
+        {
+            case Loot.Kind.Ammo:
+                reserve += 30; ShowPickup("+30 ammo"); return true;
+            case Loot.Kind.Medkit:
+                if (health.hp >= health.max) return false;
+                health.Heal(50f); ShowPickup("+50 health"); return true;
+            case Loot.Kind.Armor:
+                if (health.armor >= 100f) return false;
+                health.armor = 100f; ShowPickup("Armour equipped"); return true;
+        }
+        return false;
+    }
+
+    void ShowPickup(string text) { pickupText = text; pickupTime = Time.time; }
 
     void OnGUI()
     {
@@ -129,34 +178,89 @@ public class PlayerController : MonoBehaviour
         {
             label = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
             label.normal.textColor = Color.white;
+            big = new GUIStyle(label);
+            button = new GUIStyle(GUI.skin.button) { fontStyle = FontStyle.Bold };
         }
         float s = Screen.height;
         label.fontSize = Mathf.RoundToInt(s * 0.035f);
+        big.fontSize = Mathf.RoundToInt(s * 0.08f);
+        button.fontSize = Mathf.RoundToInt(s * 0.045f);
+        var gm = GameManager.I;
+        var zone = Zone.I;
 
-        // Crosshair
-        DrawCircle(new Vector2(Screen.width / 2f, s / 2f), s * 0.008f, new Color(1, 1, 1, 0.9f));
+        // Damage flash
+        float hitAge = Time.time - health.lastHitTime;
+        if (hitAge < 0.3f)
+        {
+            GUI.color = new Color(0.8f, 0f, 0f, 0.35f * (1f - hitAge / 0.3f));
+            GUI.DrawTexture(new Rect(0, 0, Screen.width, s), whiteTex);
+        }
+        // Outside-zone tint
+        if (zone != null && zone.Outside(transform.position) && State == GameManager.State.Playing)
+        {
+            GUI.color = new Color(0.2f, 0.4f, 1f, 0.15f);
+            GUI.DrawTexture(new Rect(0, 0, Screen.width, s), whiteTex);
+        }
+        GUI.color = Color.white;
 
-        // Minimap (top-left)
-        Rect mm = new Rect(s * 0.03f, s * 0.03f, s * 0.24f, s * 0.24f);
+        // End screen
+        if (State == GameManager.State.Won || State == GameManager.State.Lost)
+        {
+            GUI.color = new Color(0, 0, 0, 0.55f);
+            GUI.DrawTexture(new Rect(0, 0, Screen.width, s), whiteTex);
+            GUI.color = Color.white;
+            string title = State == GameManager.State.Won ? "#1  YOU WIN!" : "ELIMINATED";
+            GUI.Label(new Rect(0, s * 0.25f, Screen.width, s * 0.12f), title, big);
+            GUI.Label(new Rect(0, s * 0.4f, Screen.width, s * 0.06f), "Rank #" + (gm != null ? gm.finalRank : 0) + "    Kills: " + kills, label);
+            if (GUI.Button(new Rect(Screen.width / 2f - s * 0.3f, s * 0.6f, s * 0.6f, s * 0.12f), "PLAY AGAIN", button) && gm != null)
+                gm.Restart();
+            return;
+        }
+
+        // Crosshair + muzzle flash
+        Vector2 mid = new Vector2(Screen.width / 2f, s / 2f);
+        DrawCircle(mid, s * 0.008f, new Color(1, 1, 1, 0.9f));
+        if (Time.time - muzzleTime < 0.05f) DrawCircle(mid + new Vector2(s * 0.05f, s * 0.04f), s * 0.03f, new Color(1f, 0.85f, 0.4f, 0.8f));
+
+        // Minimap (top-left): river, zone, me
+        Rect mm = new Rect(s * 0.03f, s * 0.03f, s * 0.26f, s * 0.26f);
         GUI.color = new Color(0, 0, 0, 0.45f); GUI.DrawTexture(mm, whiteTex);
+        float mapSize = 320f;
+        Vector2 ToMap(Vector3 w) => mm.center + new Vector2(w.x, -(w.z - 10f)) / mapSize * mm.width;
+        Vector2 r0 = ToMap(new Vector3(-160, 0, 100)), r1 = ToMap(new Vector3(160, 0, 40));
         GUI.color = new Color(0.27f, 0.55f, 0.65f, 0.9f);
-        GUI.DrawTexture(new Rect(mm.x, mm.y + mm.height * 0.45f, mm.width, mm.height * 0.12f), whiteTex);
-        float zr = mm.width * 0.5f * (zoneRadius / 120f);
-        DrawCircleOutline(mm.center, zr);
-        Vector2 me = mm.center + new Vector2(transform.position.x, -transform.position.z) / 240f * mm.width;
-        DrawCircle(me, s * 0.012f, new Color(1f, 0.85f, 0.4f));
+        GUI.DrawTexture(new Rect(mm.x, r0.y, mm.width, r1.y - r0.y), whiteTex);
+        if (zone != null) DrawCircleOutline(ToMap(zone.center), zone.radius / mapSize * mm.width);
+        DrawCircle(ToMap(transform.position), s * 0.012f, new Color(1f, 0.85f, 0.4f));
 
-        // Compass + alive
+        // Compass, alive, zone status
         GUI.color = Color.white;
         string[] dirs = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
-        string dir = dirs[Mathf.RoundToInt(Mathf.Repeat(yaw, 360f) / 45f) % 8];
-        GUI.Label(new Rect(Screen.width / 2f - s * 0.3f, s * 0.02f, s * 0.6f, s * 0.06f), dir + "  " + Mathf.RoundToInt(Mathf.Repeat(yaw, 360f)), label);
-        GUI.Label(new Rect(Screen.width - s * 0.32f, s * 0.02f, s * 0.3f, s * 0.06f), "ALIVE " + alive, label);
+        float heading = Mathf.Repeat(yaw, 360f);
+        GUI.Label(new Rect(mid.x - s * 0.3f, s * 0.02f, s * 0.6f, s * 0.06f), dirs[Mathf.RoundToInt(heading / 45f) % 8] + "  " + Mathf.RoundToInt(heading), label);
+        GUI.Label(new Rect(Screen.width - s * 0.34f, s * 0.02f, s * 0.32f, s * 0.06f), "ALIVE " + (gm != null ? gm.AliveCount() : 1) + "   KILLS " + kills, label);
+        if (zone != null) GUI.Label(new Rect(mid.x - s * 0.4f, s * 0.08f, s * 0.8f, s * 0.05f), zone.status, label);
 
-        // Health bar (bottom centre)
-        Rect hb = new Rect(Screen.width / 2f - s * 0.3f, s * 0.92f, s * 0.6f, s * 0.025f);
+        if (State == GameManager.State.Drop)
+            GUI.Label(new Rect(0, s * 0.18f, Screen.width, s * 0.06f), "PARACHUTING - steer with the joystick", label);
+
+        // Messages
+        if (gm != null && Time.time - gm.messageTime < 2.5f)
+            GUI.Label(new Rect(0, s * 0.62f, Screen.width, s * 0.05f), gm.message, label);
+        if (Time.time - pickupTime < 1.5f)
+            GUI.Label(new Rect(0, s * 0.68f, Screen.width, s * 0.05f), pickupText, label);
+
+        // Health + armour (bottom centre)
+        Rect hb = new Rect(mid.x - s * 0.3f, s * 0.92f, s * 0.6f, s * 0.025f);
         GUI.color = new Color(0, 0, 0, 0.5f); GUI.DrawTexture(hb, whiteTex);
-        GUI.color = new Color(0.9f, 0.95f, 0.88f); GUI.DrawTexture(new Rect(hb.x, hb.y, hb.width * health, hb.height), whiteTex);
+        float hpk = health.hp / health.max;
+        GUI.color = hpk > 0.3f ? new Color(0.9f, 0.95f, 0.88f) : new Color(0.95f, 0.3f, 0.25f);
+        GUI.DrawTexture(new Rect(hb.x, hb.y, hb.width * hpk, hb.height), whiteTex);
+        if (health.armor > 0f)
+        {
+            GUI.color = new Color(0.35f, 0.6f, 1f, 0.9f);
+            GUI.DrawTexture(new Rect(hb.x, hb.y - s * 0.015f, hb.width * health.armor / 100f, s * 0.01f), whiteTex);
+        }
 
         // Ammo
         GUI.color = Color.white;
@@ -186,10 +290,10 @@ public class PlayerController : MonoBehaviour
 
     void DrawCircleOutline(Vector2 c, float r)
     {
-        GUI.color = new Color(1, 1, 1, 0.8f);
-        for (int i = 0; i < 32; i++)
+        GUI.color = new Color(1, 1, 1, 0.85f);
+        for (int i = 0; i < 40; i++)
         {
-            float a = i / 32f * Mathf.PI * 2f;
+            float a = i / 40f * Mathf.PI * 2f;
             Vector2 p = c + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r;
             GUI.DrawTexture(new Rect(p.x - 1.5f, p.y - 1.5f, 3, 3), whiteTex);
         }
