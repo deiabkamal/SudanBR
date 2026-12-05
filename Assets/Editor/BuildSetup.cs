@@ -156,8 +156,8 @@ public static class BuildSetup
             (new Vector3(-150, 20, 70), new Vector3(1, 60, 460)), (new Vector3(150, 20, 70), new Vector3(1, 60, 460)),
             (new Vector3(0, 20, -160), new Vector3(300, 60, 1)), (new Vector3(0, 20, 175), new Vector3(300, 60, 1)) })
         {
-            var wall = Prim(PrimitiveType.Cube, "MapEdge", pos, size, sand, world, true);
-            Object.DestroyImmediate(wall.GetComponent<MeshRenderer>());
+            var edge = Prim(PrimitiveType.Cube, "MapEdge", pos, size, sand, world, true);
+            Object.DestroyImmediate(edge.GetComponent<MeshRenderer>());
         }
         Prim(PrimitiveType.Cube, "CornicheWalk", new Vector3(0, 0.02f, 34), new Vector3(300, 0.1f, 12), Mat("Paving", new Color(0.86f, 0.8f, 0.7f), 0.35f), world, false);
 
